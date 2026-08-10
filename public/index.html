@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>foodshare — surplus food, routed</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="auth-wrap">
+  <div class="hero">
+    <div>
+      <div class="brand" style="margin-bottom:48px;">foodshare<span class="cursor"></span></div>
+      <h1>Surplus food doesn't need to be waste.<br>It needs a route.</h1>
+      <p>Hotels list what's left over before it expires. Verified NGOs claim it and pick it up. Every kilo is logged, timestamped, and counted.</p>
+      <div class="hero-stats" id="platform-stats">
+        <div><div class="num">—</div><div class="lbl">kg rescued</div></div>
+        <div><div class="num">—</div><div class="lbl">meals equiv.</div></div>
+        <div><div class="num">—</div><div class="lbl">active hotels</div></div>
+        <div><div class="num">—</div><div class="lbl">active ngos</div></div>
+      </div>
+    </div>
+    <div class="hero-footer">donor interface · ngo interface · admin verification</div>
+  </div>
+
+  <div class="auth-panel">
+    <div class="role-tabs">
+      <button class="active" data-role="hotel">Hotel / Donor</button>
+      <button data-role="ngo">NGO</button>
+    </div>
+
+    <div class="mode-tabs">
+      <button class="active" data-mode="login">Log in</button>
+      <button data-mode="register">Register</button>
+    </div>
+
+    <div id="banner"></div>
+
+    <!-- LOGIN -->
+    <form id="login-form">
+      <label class="label">Email</label>
+      <input type="email" id="login-email" required autocomplete="username">
+      <label class="label">Password</label>
+      <input type="password" id="login-password" required autocomplete="current-password">
+      <button class="btn primary" type="submit" style="width:100%;margin-top:6px;">Log in</button>
+    </form>
+
+    <!-- REGISTER -->
+    <form id="register-form" style="display:none;">
+      <label class="label" id="orgnamelabel">Hotel / restaurant name</label>
+      <input type="text" id="reg-org" required>
+
+      <div class="field-row">
+        <div>
+          <label class="label">Email</label>
+          <input type="email" id="reg-email" required autocomplete="username">
+        </div>
+        <div>
+          <label class="label">Phone</label>
+          <input type="tel" id="reg-phone">
+        </div>
+      </div>
+
+      <label class="label" id="regnumlabel">FSSAI / business registration no.</label>
+      <input type="text" id="reg-number" required>
+      <div class="hint" id="regnumhint">Used by an admin to verify your account. You can list or claim food once verified.</div>
+
+      <label class="label">Address</label>
+      <input type="text" id="reg-address">
+
+      <label class="label">Password</label>
+      <input type="password" id="reg-password" required autocomplete="new-password">
+
+      <button class="btn primary" type="submit" style="width:100%;margin-top:6px;">Create account</button>
+    </form>
+
+    <div class="section-gap faint">
+      Admin? <a href="/admin.html">Open the verification console →</a>
+    </div>
+  </div>
+</div>
+
+<script src="/api.js"></script>
+<script>
+let role = 'hotel';
+let mode = 'login';
+
+document.querySelectorAll('.role-tabs button').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('.role-tabs button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    role = btn.dataset.role;
+    document.getElementById('orgnamelabel').textContent = role === 'hotel' ? 'Hotel / restaurant name' : 'NGO name';
+    document.getElementById('regnumlabel').textContent = role === 'hotel' ? 'FSSAI / business registration no.' : 'NGO registration no.';
+    document.getElementById('regnumhint').textContent = role === 'hotel'
+      ? 'Used by an admin to verify your account. You can list surplus food once verified.'
+      : 'Used by an admin to verify your NGO. You can claim food once verified.';
+    setBanner('');
+  };
+});
+
+document.querySelectorAll('.mode-tabs button').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('.mode-tabs button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    mode = btn.dataset.mode;
+    document.getElementById('login-form').style.display = mode === 'login' ? 'block' : 'none';
+    document.getElementById('register-form').style.display = mode === 'register' ? 'block' : 'none';
+    setBanner('');
+  };
+});
+
+function setBanner(msg, isErr) {
+  const el = document.getElementById('banner');
+  if (!msg) { el.innerHTML = ''; return; }
+  el.innerHTML = `<div class="msg-banner ${isErr ? 'err' : 'ok'}">${msg}</div>`;
+}
+
+function routeFor(u) {
+  if (u.role === 'hotel') return '/hotel.html';
+  if (u.role === 'ngo') return '/ngo.html';
+  return '/admin.html';
+}
+
+document.getElementById('login-form').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    const data = await API.req('/api/auth/login', {
+      method: 'POST',
+      body: { email: document.getElementById('login-email').value, password: document.getElementById('login-password').value }
+    });
+    API.setSession(data.token, data.user);
+    window.location.href = routeFor(data.user);
+  } catch (err) { setBanner(err.message, true); }
+};
+
+document.getElementById('register-form').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    const data = await API.req('/api/auth/register', {
+      method: 'POST',
+      body: {
+        role,
+        org_name: document.getElementById('reg-org').value,
+        email: document.getElementById('reg-email').value,
+        phone: document.getElementById('reg-phone').value,
+        reg_number: document.getElementById('reg-number').value,
+        address: document.getElementById('reg-address').value,
+        password: document.getElementById('reg-password').value
+      }
+    });
+    setBanner(data.message);
+    document.getElementById('register-form').reset();
+  } catch (err) { setBanner(err.message, true); }
+};
+
+(async () => {
+  try {
+    const { totals } = await API.req('/api/analytics/platform');
+    const stats = document.querySelectorAll('#platform-stats .num');
+    stats[0].textContent = totals.kg_saved.toFixed(1);
+    stats[1].textContent = totals.meals_saved || 0;
+    stats[2].textContent = totals.active_hotels;
+    stats[3].textContent = totals.active_ngos;
+  } catch {}
+})();
+</script>
+</body>
+</html>

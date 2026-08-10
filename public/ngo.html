@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>foodshare — ngo</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="topbar">
+  <div class="brand">foodshare<span class="cursor"></span> <span class="faint" style="margin-left:8px;">/ ngo</span></div>
+  <div class="topbar-right">
+    <span id="org-name" class="muted"></span>
+    <span id="verify-pill" class="pill">—</span>
+    <button class="btn ghost small" id="logout">Log out</button>
+  </div>
+</div>
+
+<div class="shell">
+  <div id="pending-banner"></div>
+
+  <div class="grid grid-4" id="stat-cards">
+    <div class="stat"><div class="num" id="s-kg">0</div><div class="lbl">kg received</div></div>
+    <div class="stat"><div class="num" id="s-claims">0</div><div class="lbl">total claims</div></div>
+    <div class="stat"><div class="num" id="s-pending">0</div><div class="lbl">awaiting pickup</div></div>
+    <div class="stat"><div class="num" id="s-completed">0</div><div class="lbl">completed</div></div>
+  </div>
+
+  <div class="panel section-gap">
+    <div class="panel-title">
+      <h2>Available donations</h2>
+      <button class="btn ghost small" id="refresh-available">Refresh</button>
+    </div>
+    <table>
+      <thead>
+        <tr><th>Item</th><th>Qty</th><th>Hotel</th><th>Pickup window</th><th>Expires</th><th></th></tr>
+      </thead>
+      <tbody id="available-body"><tr class="empty-row"><td colspan="6">Loading…</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="panel section-gap">
+    <div class="panel-title"><h2>Your claims</h2></div>
+    <table>
+      <thead>
+        <tr><th>Item</th><th>Qty</th><th>Hotel / pickup address</th><th>Status</th><th></th></tr>
+      </thead>
+      <tbody id="claims-body"><tr class="empty-row"><td colspan="5">Loading…</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<script src="/api.js"></script>
+<script>
+const user = API.requireRole('ngo');
+document.getElementById('org-name').textContent = user.org_name;
+document.getElementById('logout').onclick = () => { API.clearSession(); window.location.href = '/'; };
+
+let verified = false;
+
+function renderVerifyPill(status) {
+  verified = status === 'verified';
+  const pill = document.getElementById('verify-pill');
+  pill.textContent = status;
+  pill.className = 'pill ' + (verified ? 'verified' : 'pending');
+  const banner = document.getElementById('pending-banner');
+  banner.innerHTML = verified ? '' : `<div class="msg-banner err" style="margin-bottom:20px;">
+    Your account is <strong>${status}</strong>. An admin needs to verify your NGO registration before you can claim food.
+  </div>`;
+}
+
+async function loadMe() {
+  const { user: u } = await API.req('/api/auth/me');
+  renderVerifyPill(u.verification_status);
+}
+
+async function loadStats() {
+  const { totals } = await API.req('/api/analytics/ngo');
+  document.getElementById('s-kg').textContent = totals.kg_received.toFixed(1);
+  document.getElementById('s-claims').textContent = totals.total_claims;
+  document.getElementById('s-pending').textContent = totals.pending_pickup;
+  document.getElementById('s-completed').textContent = totals.completed;
+}
+
+async function loadAvailable() {
+  const body = document.getElementById('available-body');
+  if (!verified) {
+    body.innerHTML = '<tr class="empty-row"><td colspan="6">Verify your account to browse and claim donations.</td></tr>';
+    return;
+  }
+  const { donations } = await API.req('/api/donations/available');
+  if (!donations.length) {
+    body.innerHTML = '<tr class="empty-row"><td colspan="6">Nothing available right now — check back soon.</td></tr>';
+    return;
+  }
+  body.innerHTML = donations.map(d => `
+    <tr>
+      <td>${esc(d.food_item)}<div class="mono-id">#${d.id} · ${esc(d.category)}</div></td>
+      <td>${d.quantity} ${esc(d.unit)}${d.servings_estimate ? `<div class="mono-id">~${d.servings_estimate} servings</div>` : ''}</td>
+      <td>${esc(d.hotel_name)}<div class="mono-id">${esc(d.hotel_address || '')}</div></td>
+      <td>${fmtDate(d.pickup_window_start)} – ${fmtDate(d.pickup_window_end)}</td>
+      <td>${fmtDate(d.expiry_time)}</td>
+      <td><button class="btn small primary" data-claim="${d.id}">Claim</button></td>
+    </tr>
+  `).join('');
+  body.querySelectorAll('[data-claim]').forEach(btn => {
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        await API.req(`/api/donations/${btn.dataset.claim}/claim`, { method: 'POST' });
+        refresh();
+      } catch (err) { alert(err.message); btn.disabled = false; }
+    };
+  });
+}
+
+async function loadClaims() {
+  const { donations } = await API.req('/api/donations/claimed');
+  const body = document.getElementById('claims-body');
+  if (!donations.length) {
+    body.innerHTML = '<tr class="empty-row"><td colspan="5">You have not claimed any donations yet.</td></tr>';
+    return;
+  }
+  body.innerHTML = donations.map(d => `
+    <tr>
+      <td>${esc(d.food_item)}<div class="mono-id">#${d.id}</div></td>
+      <td>${d.quantity} ${esc(d.unit)}</td>
+      <td>${esc(d.hotel_name)}<div class="mono-id">${esc(d.hotel_address || '')} ${esc(d.hotel_phone || '')}</div></td>
+      <td>${tagHtml(d.status)}</td>
+      <td class="actions-cell">
+        ${d.status === 'claimed' ? `<button class="btn small" data-confirm="${d.id}">Confirm pickup</button>` : ''}
+      </td>
+    </tr>
+  `).join('');
+  body.querySelectorAll('[data-confirm]').forEach(btn => {
+    btn.onclick = async () => {
+      await API.req(`/api/donations/${btn.dataset.confirm}/confirm-pickup`, { method: 'PATCH' });
+      refresh();
+    };
+  });
+}
+
+async function refresh() {
+  await Promise.all([loadStats(), loadAvailable(), loadClaims()]);
+}
+
+document.getElementById('refresh-available').onclick = loadAvailable;
+
+(async () => { await loadMe(); refresh(); })();
+setInterval(refresh, 15000);
+</script>
+</body>
+</html>

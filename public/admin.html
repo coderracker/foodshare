@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>foodshare — admin</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="app"></div>
+
+<script src="/api.js"></script>
+<script>
+function loginView() {
+  document.getElementById('app').innerHTML = `
+    <div class="auth-wrap" style="grid-template-columns:1fr;">
+      <div class="auth-panel" style="max-width:400px; margin:0 auto; justify-content:center; position:relative;">
+        <a href="/" class="btn ghost small" style="position:absolute; top:0; left:0; text-decoration:none;">&larr; Back</a>
+        <div class="brand" style="margin-bottom:32px; margin-top:36px;">foodshare<span class="cursor"></span> <span class="faint" style="margin-left:8px;">/ admin</span></div>
+        <div id="banner"></div>
+        <form id="admin-login">
+          <label class="label">Email</label>
+          <input type="email" id="a-email" required>
+          <label class="label">Password</label>
+          <input type="password" id="a-password" required>
+          <button class="btn primary" type="submit" style="width:100%;margin-top:6px;">Log in</button>
+        </form>
+        <div class="hint section-gap">Default seed account: admin@foodshare.local / admin123</div>
+      </div>
+    </div>`;
+  document.getElementById('admin-login').onsubmit = async (e) => {
+    e.preventDefault();
+    const banner = document.getElementById('banner');
+    try {
+      const data = await API.req('/api/auth/login', {
+        method: 'POST',
+        body: { email: document.getElementById('a-email').value, password: document.getElementById('a-password').value }
+      });
+      if (data.user.role !== 'admin') throw new Error('This account is not an admin account');
+      API.setSession(data.token, data.user);
+      dashboardView();
+    } catch (err) { banner.innerHTML = `<div class="msg-banner err">${err.message}</div>`; }
+  };
+}
+
+function dashboardView() {
+  document.getElementById('app').innerHTML = `
+    <div class="topbar">
+      <div style="display:flex; align-items:center; gap:16px;">
+        <a href="/" class="btn ghost small" style="text-decoration:none;">&larr; Back</a>
+        <div class="brand">foodshare<span class="cursor"></span> <span class="faint" style="margin-left:8px;">/ admin</span></div>
+      </div>
+      <div class="topbar-right"><button class="btn ghost small" id="logout">Log out</button></div>
+    </div>
+    <div class="shell">
+      <div class="panel">
+        <div class="panel-title"><h2>Pending verification</h2></div>
+        <table>
+          <thead><tr><th>Org</th><th>Role</th><th>Reg. no.</th><th>Contact</th><th></th></tr></thead>
+          <tbody id="pending-body"><tr class="empty-row"><td colspan="5">Loading…</td></tr></tbody>
+        </table>
+      </div>
+      <div class="panel section-gap">
+        <div class="panel-title"><h2>All accounts</h2></div>
+        <table>
+          <thead><tr><th>Org</th><th>Role</th><th>Reg. no.</th><th>Status</th><th></th></tr></thead>
+          <tbody id="all-body"><tr class="empty-row"><td colspan="5">Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </div>`;
+  document.getElementById('logout').onclick = () => { API.clearSession(); loginView(); };
+  loadPending();
+  loadAll();
+}
+
+async function loadPending() {
+  const { users } = await API.req('/api/admin/pending');
+  const body = document.getElementById('pending-body');
+  if (!users.length) {
+    body.innerHTML = '<tr class="empty-row"><td colspan="5">Nothing pending — all caught up.</td></tr>';
+    return;
+  }
+  body.innerHTML = users.map(u => `
+    <tr>
+      <td>${esc(u.org_name)}<div class="mono-id">${esc(u.email)}</div></td>
+      <td>${esc(u.role)}</td>
+      <td>${esc(u.reg_number || '—')}</td>
+      <td>${esc(u.phone || '')}<div class="mono-id">${esc(u.address || '')}</div></td>
+      <td class="actions-cell">
+        <button class="btn small primary" data-verify="${u.id}">Verify</button>
+        <button class="btn small danger" data-reject="${u.id}">Reject</button>
+      </td>
+    </tr>
+  `).join('');
+  body.querySelectorAll('[data-verify]').forEach(btn => btn.onclick = () => decide(btn.dataset.verify, 'verified'));
+  body.querySelectorAll('[data-reject]').forEach(btn => btn.onclick = () => decide(btn.dataset.reject, 'rejected'));
+}
+
+async function decide(id, decision) {
+  await API.req(`/api/admin/users/${id}/verify`, { method: 'PATCH', body: { decision } });
+  loadPending();
+  loadAll();
+}
+
+async function loadAll() {
+  const { users } = await API.req('/api/admin/all');
+  const body = document.getElementById('all-body');
+  body.innerHTML = users.map(u => `
+    <tr>
+      <td>${esc(u.org_name)}<div class="mono-id">${esc(u.email)}</div></td>
+      <td>${esc(u.role)}</td>
+      <td>${esc(u.reg_number || '—')}</td>
+      <td>${tagHtml(u.verification_status)}</td>
+      <td class="actions-cell">
+        ${u.verification_status === 'verified' ? `<button class="btn small danger" data-revoke="${u.id}">Revoke verification</button>` : ''}
+      </td>
+    </tr>
+  `).join('') || '<tr class="empty-row"><td colspan="5">No accounts yet</td></tr>';
+  body.querySelectorAll('[data-revoke]').forEach(btn => btn.onclick = () => {
+    if (!confirm('Revoke verification for this account? They will lose access to listing/claiming food until re-verified.')) return;
+    decide(btn.dataset.revoke, 'pending');
+  });
+}
+
+const u = API.user();
+if (API.token() && u && u.role === 'admin') dashboardView(); else loginView();
+</script>
+</body>
+</html>

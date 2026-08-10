@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>foodshare — hotel</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="topbar">
+  <div class="brand">foodshare<span class="cursor"></span> <span class="faint" style="margin-left:8px;">/ hotel</span></div>
+  <div class="topbar-right">
+    <span id="org-name" class="muted"></span>
+    <span id="verify-pill" class="pill">—</span>
+    <button class="btn ghost small" id="logout">Log out</button>
+  </div>
+</div>
+
+<div class="shell">
+  <div id="pending-banner"></div>
+
+  <div class="grid grid-4" id="stat-cards">
+    <div class="stat"><div class="num" id="s-kg">0</div><div class="lbl">kg donated</div></div>
+    <div class="stat"><div class="num" id="s-active">0</div><div class="lbl">active listings</div></div>
+    <div class="stat"><div class="num" id="s-claimed">0</div><div class="lbl">awaiting pickup</div></div>
+    <div class="stat"><div class="num" id="s-completed">0</div><div class="lbl">completed</div></div>
+  </div>
+
+  <div class="grid grid-2 section-gap" style="align-items:start;">
+    <div class="panel">
+      <div class="panel-title"><h2>New donation listing</h2></div>
+      <form id="donation-form">
+        <label class="label">Food item</label>
+        <input type="text" id="f-item" placeholder="e.g. Vegetable biryani, packed" required>
+
+        <div class="field-row">
+          <div>
+            <label class="label">Category</label>
+            <select id="f-category">
+              <option value="cooked">Cooked meal</option>
+              <option value="packaged">Packaged</option>
+              <option value="produce">Fresh produce</option>
+              <option value="bakery">Bakery</option>
+              <option value="other">Other</option>
+            </select>
+          </div>
+          <div>
+            <label class="label">Quantity</label>
+            <div style="display:flex; gap:6px;">
+              <input type="number" id="f-qty" min="0.1" step="0.1" required style="flex:2;">
+              <select id="f-unit" style="flex:1;">
+                <option value="kg">kg</option>
+                <option value="units">units</option>
+                <option value="trays">trays</option>
+                <option value="litres">litres</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <label class="label">Approx. servings</label>
+        <input type="number" id="f-servings" min="1" placeholder="optional">
+
+        <label class="label">Pickup window</label>
+        <div class="field-row">
+          <input type="datetime-local" id="f-start" required>
+          <input type="datetime-local" id="f-end" required>
+        </div>
+
+        <label class="label">Must be picked up by (expiry)</label>
+        <input type="datetime-local" id="f-expiry" required>
+
+        <label class="label">Notes</label>
+        <textarea id="f-notes" rows="2" placeholder="storage, allergens, loading dock, etc."></textarea>
+
+        <div class="error-msg" id="form-err"></div>
+        <button class="btn primary" type="submit" style="width:100%;" id="submit-btn">List donation</button>
+      </form>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title"><h2>By category</h2></div>
+      <table>
+        <thead><tr><th>Category</th><th>Listings</th><th>Quantity</th></tr></thead>
+        <tbody id="category-body"><tr class="empty-row"><td colspan="3">No data yet</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="panel section-gap">
+    <div class="panel-title"><h2>Your listings</h2></div>
+    <table>
+      <thead>
+        <tr><th>Item</th><th>Qty</th><th>Pickup window</th><th>Status</th><th>NGO</th><th></th></tr>
+      </thead>
+      <tbody id="listings-body">
+        <tr class="empty-row"><td colspan="6">Loading…</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script src="/api.js"></script>
+<script>
+const user = API.requireRole('hotel');
+document.getElementById('org-name').textContent = user.org_name;
+document.getElementById('logout').onclick = () => { API.clearSession(); window.location.href = '/'; };
+
+function renderVerifyPill(status) {
+  const pill = document.getElementById('verify-pill');
+  pill.textContent = status;
+  pill.className = 'pill ' + (status === 'verified' ? 'verified' : 'pending');
+  const banner = document.getElementById('pending-banner');
+  const submitBtn = document.getElementById('submit-btn');
+  if (status !== 'verified') {
+    banner.innerHTML = `<div class="msg-banner err" style="margin-bottom:20px;">
+      Your account is <strong>${status}</strong>. An admin needs to verify your registration number before you can list food for donation.
+    </div>`;
+    submitBtn.disabled = true;
+  } else {
+    banner.innerHTML = '';
+    submitBtn.disabled = false;
+  }
+}
+
+async function loadMe() {
+  const { user: u } = await API.req('/api/auth/me');
+  renderVerifyPill(u.verification_status);
+}
+
+async function loadStats() {
+  const { totals, byCategory } = await API.req('/api/analytics/hotel');
+  document.getElementById('s-kg').textContent = totals.kg_donated.toFixed(1);
+  document.getElementById('s-active').textContent = totals.active;
+  document.getElementById('s-claimed').textContent = totals.claimed;
+  document.getElementById('s-completed').textContent = totals.completed;
+
+  const body = document.getElementById('category-body');
+  body.innerHTML = byCategory.length ? byCategory.map(c => `
+    <tr><td>${esc(c.category)}</td><td>${c.count}</td><td>${c.quantity.toFixed(1)}</td></tr>
+  `).join('') : '<tr class="empty-row"><td colspan="3">No data yet</td></tr>';
+}
+
+async function loadListings() {
+  const { donations } = await API.req('/api/donations/mine');
+  const body = document.getElementById('listings-body');
+  if (!donations.length) {
+    body.innerHTML = '<tr class="empty-row"><td colspan="6">No listings yet — create your first one on the left.</td></tr>';
+    return;
+  }
+  body.innerHTML = donations.map(d => `
+    <tr>
+      <td>${esc(d.food_item)}<div class="mono-id">#${d.id}</div></td>
+      <td>${d.quantity} ${esc(d.unit)}</td>
+      <td>${fmtDate(d.pickup_window_start)} – ${fmtDate(d.pickup_window_end)}</td>
+      <td>${tagHtml(d.status)}</td>
+      <td>${d.ngo_name ? `${esc(d.ngo_name)}<div class="mono-id">${esc(d.ngo_phone || '')}</div>` : '—'}</td>
+      <td class="actions-cell">
+        ${d.status === 'available' ? `<button class="btn small danger" data-cancel="${d.id}">Cancel</button>` : ''}
+      </td>
+    </tr>
+  `).join('');
+  body.querySelectorAll('[data-cancel]').forEach(btn => {
+    btn.onclick = async () => {
+      if (!confirm('Cancel this listing?')) return;
+      await API.req(`/api/donations/${btn.dataset.cancel}/cancel`, { method: 'PATCH' });
+      refresh();
+    };
+  });
+}
+
+async function refresh() {
+  await Promise.all([loadStats(), loadListings()]);
+}
+
+document.getElementById('donation-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const errEl = document.getElementById('form-err');
+  errEl.textContent = '';
+  try {
+    await API.req('/api/donations', {
+      method: 'POST',
+      body: {
+        food_item: document.getElementById('f-item').value,
+        category: document.getElementById('f-category').value,
+        quantity: parseFloat(document.getElementById('f-qty').value),
+        unit: document.getElementById('f-unit').value,
+        servings_estimate: document.getElementById('f-servings').value ? parseInt(document.getElementById('f-servings').value) : null,
+        pickup_window_start: document.getElementById('f-start').value,
+        pickup_window_end: document.getElementById('f-end').value,
+        expiry_time: document.getElementById('f-expiry').value,
+        notes: document.getElementById('f-notes').value
+      }
+    });
+    e.target.reset();
+    refresh();
+  } catch (err) { errEl.textContent = err.message; }
+};
+
+loadMe();
+refresh();
+setInterval(refresh, 15000);
+</script>
+</body>
+</html>
